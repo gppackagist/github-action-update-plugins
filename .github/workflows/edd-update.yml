@@ -74,6 +74,7 @@ jobs:
             curl -s \
               --retry 3 --retry-delay 5 --retry-all-errors \
               --connect-timeout 15 --max-time 120 \
+              --dump-header /tmp/remote-response.headers \
               -d "edd_action=get_version&license=${{ secrets.LICENSE_KEY }}&item_name=${{ inputs.slug }}&url=${{ inputs.source_url }}" ${{ inputs.endpoint_url }}
           } > "/tmp/remote-response.json"
 
@@ -85,6 +86,7 @@ jobs:
             curl -s \
               --retry 3 --retry-delay 5 --retry-all-errors \
               --connect-timeout 15 --max-time 120 \
+              --dump-header /tmp/remote-response.headers \
               --get \
               --data-urlencode "edd_action=get_version" \
               --data-urlencode "license=${{ secrets.LICENSE_KEY }}" \
@@ -114,12 +116,18 @@ jobs:
           body=/tmp/remote-response.json
 
           fail() {
-            # Actions masks registered secrets, so the licence key in an echoed
-            # request is redacted. Still cap the excerpt — some vendors return an
-            # entire HTML error page.
-            echo "::error title=Bad update response from ${{ inputs.endpoint_url }}::$1 First 200 bytes of the response follow; see the step log for more."
-            echo "--- response excerpt ---"
-            head -c 200 "$body"
+            # Vendor support asks for the CDN's request ID (cf-ray on Cloudflare)
+            # and whether a bot challenge fired (cf-mitigated), so log those
+            # headers and the body. Only an allowlist of headers: the rest can
+            # carry session cookies. Actions masks registered secrets, so the
+            # licence key is redacted if the body echoes it. The body is capped
+            # at 8 KiB because some vendors return an entire HTML error page.
+            echo "::error title=Bad update response from ${{ inputs.endpoint_url }}::$1 The status, request ID headers, and response body follow in the step log."
+            echo "--- response headers ---"
+            grep -i -E '^(HTTP/|server:|content-type:|cf-ray:|cf-mitigated:|x-request-id:)' \
+              /tmp/remote-response.headers 2>/dev/null || echo "(no headers captured)"
+            echo "--- response body (first 8192 bytes) ---"
+            head -c 8192 "$body"
             echo
             echo "--- end (total $(wc -c < "$body") bytes) ---"
             exit 1
