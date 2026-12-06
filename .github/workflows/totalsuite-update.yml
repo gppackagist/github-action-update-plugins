@@ -41,6 +41,7 @@ jobs:
           if ! curl -sS \
             --retry 5 --retry-delay 20 --retry-all-errors \
             --connect-timeout 15 --max-time 60 \
+            --dump-header /tmp/remote-response.headers \
             --get \
             --data-urlencode "license=$LICENSE_KEY" \
             --data-urlencode "domain=${{ inputs.domain }}" \
@@ -51,9 +52,23 @@ jobs:
             exit 1
           fi
 
-          version=$(jq -r '.new_version // empty' /tmp/remote-response.json 2>/dev/null || true)
+          body=/tmp/remote-response.json
+          version=$(jq -r '.new_version // empty' "$body" 2>/dev/null || true)
           if [ -z "$version" ]; then
-            echo "::error title=Bad update response from totalsuite.net::No new_version in the response for '${{ inputs.slug }}'. First 200 bytes: $(head -c 200 /tmp/remote-response.json)"
+            # Vendor support asks for the CDN's request ID (cf-ray on Cloudflare)
+            # and whether a bot challenge fired (cf-mitigated), so log those
+            # headers and the body. Only an allowlist of headers: the rest can
+            # carry session cookies. Actions masks registered secrets, so the
+            # licence key is redacted if the body echoes it. The body is capped
+            # at 8 KiB because some vendors return an entire HTML error page.
+            echo "::error title=Bad update response from totalsuite.net::No new_version in the response for '${{ inputs.slug }}'. The status, request ID headers, and response body follow in the step log."
+            echo "--- response headers ---"
+            grep -i -E '^(HTTP/|server:|content-type:|cf-ray:|cf-mitigated:|x-request-id:)' \
+              /tmp/remote-response.headers 2>/dev/null || echo "(no headers captured)"
+            echo "--- response body (first 8192 bytes) ---"
+            head -c 8192 "$body"
+            echo
+            echo "--- end (total $(wc -c < "$body") bytes) ---"
             exit 1
           fi
           echo "LATEST_VERSION=$version" >> "$GITHUB_ENV"
